@@ -111,6 +111,14 @@ describe('order product rules', () => {
       .toBe('')
   })
 
+  it.each([3, 6])('accepts the Ops maximum of %i and reports it for larger quantities', maximumQuantity => {
+    const limits = { ...productLimits, maximumQuantity }
+    const form = { ...previewPrefill(null, limits), quantity:String(maximumQuantity) }
+    expect(productFormErrors(form, limits).quantity).toBeUndefined()
+    expect(productFormErrors({ ...form, quantity:String(maximumQuantity + 1) }, limits).quantity)
+      .toEqual([`Не больше ${maximumQuantity} одинаковых товаров в одном заказе`])
+  })
+
   it('produces all local field errors and uses the server-provided value message', () => {
     const empty = productFormErrors({
       storeName:'x'.repeat(201), productName:'', sellerPrice:'', quantity:'',
