@@ -65,7 +65,7 @@ beforeEach(() => {
     return vi.fn(() => { noticeTokens.delete(token); h.consents.noticeSuppressed.value = noticeTokens.size > 0 })
   })
   h.renewal = { state:{ open:false, documents:[], reading:null, problem:null, problemKind:null }, cancel:vi.fn(), ensure:vi.fn(async () => { h.missing = []; await h.consents.loadMine(); return true }) }
-  h.session.customer = ref({ id:7, phone:'+79990001234', profile:{ firstName:'Иван', lastName:'Иванов', patronymic:null, email:'test@example.com', passportSeries:'1234', passportNumber:'123456', passportIssueDate:'2010-01-01', passportIssuedBy:'МВД', inn:'123456789012', postalCode:'123456', city:'Москва', address:'Адрес' } })
+  h.session.customer = ref({ id:7, phone:'+79990001234', profile:{ firstName:'Иван', lastName:'Иванов', patronymic:null, email:'test@example.com', passportSeries:'1234', passportNumber:'123456', passportIssueDate:'2010-01-01', passportIssuedBy:'МВД', inn:'123456789047', postalCode:'123456', city:'Москва', address:'Адрес' } })
   h.session.refreshCustomer = vi.fn(async () => h.session.customer.value)
   h.session.orderRequest = vi.fn(async (path, _options, isCurrent, validate) => {
     const value = path.endsWith('/ops') ? ops : currentOrder
@@ -206,9 +206,10 @@ describe('checkout completion', () => {
     expect(wrapper.text()).not.toContain('Подтвердить документы')
     await wrapper.get('input[value="pickup"]').setValue(true)
     await wrapper.get('input[name="email"]').setValue('test@example.com')
-    const passport = { inn:'770123456789', passportSeries:'45 00', passportNumber:'123456', passportIssueDate:'2020-01-02', passportIssuedBy:'ОВД\nМосква' }
+    const passport = { inn:'770123456703', passportSeries:'45 00', passportNumber:'123456', passportIssueDate:'2020-01-02', passportIssuedBy:'ОВД\nМосква' }
     for (const [field, value] of Object.entries(passport)) await wrapper.get(`[name="${field}"]`).setValue(value)
-    expect(wrapper.get('input[name="inn"]').attributes()).toMatchObject({ inputmode:'numeric', maxlength:'12' })
+    expect(wrapper.get('input[name="inn"]').attributes('inputmode')).toBe('numeric')
+    expect(wrapper.get('input[name="inn"]').attributes('maxlength')).toBeUndefined()
     expect(wrapper.get('textarea[name="passportIssuedBy"]').attributes()).toMatchObject({ rows:'2', maxlength:'500' })
     expect(wrapper.get('textarea[name="passportIssuedBy"]').element.closest('.ui-form-grid__wide')).not.toBeNull()
 
@@ -826,6 +827,50 @@ function usePilotCatalogue() {
 }
 
 describe('Pilot checkout requirements', () => {
+  it.each([
+    ['000000000185', 'Проверьте ИНН.', 'inn'],
+    ['1234567890', 'ИНН физического лица должен содержать 12 цифр.', 'email'],
+    ['000000000184 ', 'ИНН физического лица должен содержать 12 цифр.', 'inn'],
+    ['000000000184', 'Укажите ИНН.', 'inn']
+  ])('shows the server error for INN "%s" inline and retries after correction', async (value, message, firstError) => {
+    usePilotCatalogue()
+    h.session.customer.value.profile.inn = value.trim()
+    await render('/orders/12345678-3/checkout', true)
+    if (value !== value.trim()) await wrapper.get('[name="inn"]').setValue(value)
+    await wrapper.get('input[value="courier"]').setValue(true)
+    await wrapper.get('[name="firstName"]').setValue('Пётр')
+    const errors = { 'profile.inn':[message] }
+    if (firstError === 'email') errors['profile.email'] = ['Проверьте email.']
+    h.session.orderRequest.mockRejectedValueOnce(new ProblemError({
+      type:CORE_PROBLEM_TYPES.validationFailed, status:400, code:'validation_failed',
+      title:'Ошибка проверки', detail:'Проверьте данные.', errors
+    }))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [, submitted] = h.session.orderRequest.mock.lastCall
+    expect(submitted.method).toBe('POST')
+    expect(JSON.parse(submitted.body).profile.inn).toBe(value)
+    const inn = wrapper.get('[name="inn"]')
+    expect(inn.attributes('aria-invalid')).toBe('true')
+    expect(inn.element.closest('label').textContent).toContain(message)
+    expect(document.activeElement).toBe(wrapper.get('[name="' + firstError + '"]').element)
+    expect(inn.element.value).toBe(value)
+    expect(wrapper.get('[name="firstName"]').element.value).toBe('Пётр')
+    expect(router.currentRoute.value.name).toBe('checkout')
+    expect(h.session.refreshCustomer).not.toHaveBeenCalled()
+
+    await wrapper.get('[name="email"]').setValue('petr@example.test')
+    await inn.setValue('000000006500')
+    h.session.orderRequest.mockImplementationOnce(async (_path, options, isCurrent, validate) => {
+      const payload = JSON.parse(options.body)
+      expect(payload.profile).toMatchObject({ firstName:'Пётр', inn:'000000006500' })
+      if (isCurrent()) validate({ ...currentOrder, checkout:savedCheckout(payload) })
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('payment'))
+  })
+
   it.each(['lastName', 'firstName', 'email', 'passportSeries', 'passportNumber', 'passportIssueDate', 'passportIssuedBy', 'inn'])('blocks missing %s without saving the draft', async field => {
     usePilotCatalogue()
     const original = h.session.customer.value.profile[field]

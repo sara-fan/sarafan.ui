@@ -27,7 +27,7 @@ const update = (name, value) => emit('update:field', name, value)
       :required="required"
       label="ИНН"
       inputmode="numeric"
-      maxlength="12"
+      placeholder="12 цифр"
       :errors="errorsFor('inn')"
       @update:model-value="update('inn', $event)"
     />

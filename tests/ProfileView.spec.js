@@ -169,7 +169,7 @@ describe('ProfileView', () => {
     expect(photoInputClick).toHaveBeenCalledTimes(1)
 
     const values = [
-      'maria@example.test', 'Мария', 'Ивановна', 'Новая', '770123456789',
+      'maria@example.test', 'Мария', 'Ивановна', 'Новая', '770123456703',
       '45 00', '123456', '2020-01-02', 'ОВД', '101000', 'Москва', 'Тверская, 1'
     ]
     const inputs = wrapper.findAll('form .ui-field__control')
@@ -182,7 +182,7 @@ describe('ProfileView', () => {
     expect(JSON.parse(updateCall[1].body)).toMatchObject({
       lastName: 'Новая',
       firstName: 'Мария',
-      inn: '770123456789',
+      inn: '770123456703',
       passportSeries: '45 00',
       passportNumber: '123456',
       passportIssueDate: '2020-01-02',
@@ -367,6 +367,46 @@ describe('ProfileView', () => {
     pendingPhoto.resolve(response(200, new globalThis.Blob(['stale'])))
     await flushPromises()
     expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['1234567890', 'ИНН физического лица должен содержать 12 цифр.', 'inn'],
+    ['0000000001845', 'ИНН физического лица должен содержать 12 цифр.', 'inn'],
+    ['000000000185', 'Проверьте ИНН.', 'email']
+  ])('keeps the profile draft after rejection of INN %s and saves the correction', async (value, message, firstError) => {
+    const customer = customerDto()
+    const errors = { inn:[message] }
+    if (firstError === 'email') errors.email = ['Проверьте email.']
+    const save = vi.fn()
+      .mockResolvedValueOnce(problemResponse(400, 'validation-failed', { errors }))
+      .mockImplementationOnce(body => Promise.resolve(response(200, customerDto({ profile:body }))))
+    vi.stubGlobal('fetch', vi.fn((url, options) => url === '/api/v1/customers/me'
+      ? save(JSON.parse(options.body))
+      : Promise.resolve(opsResponse(url) || sessionResponse(customer))))
+    await useSession().verifyCode({ phone:customer.phone, code:'1111' })
+    const wrapper = mountView()
+    await flushPromises()
+    await startEditing(wrapper)
+    const inn = wrapper.get('[name="inn"]')
+    expect(inn.attributes('maxlength')).toBeUndefined()
+    await inn.setValue(value)
+    await wrapper.get('[name="firstName"]').setValue('Мария')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenNthCalledWith(1, expect.objectContaining({ firstName:'Мария', inn:value }))
+    expect(inn.attributes('aria-invalid')).toBe('true')
+    expect(inn.element.closest('label').textContent).toContain(message)
+    expect(document.activeElement).toBe(wrapper.get('[name="' + firstError + '"]').element)
+    expect(inn.element.value).toBe(value)
+    expect(wrapper.get('[name="firstName"]').element.value).toBe('Мария')
+    expect(useSession().customer.value.profile.inn).toBeNull()
+    await wrapper.get('[name="email"]').setValue('maria@example.test')
+    await inn.setValue('000000006500')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ firstName:'Мария', inn:'000000006500' }))
+    expect(useSession().customer.value.profile.inn).toBe('000000006500')
+    expect(wrapper.text()).toContain('Профиль сохранён')
   })
 
   it('retains the photo and text draft through repeated failed saves and focuses the photo action', async () => {

@@ -505,7 +505,7 @@ describe('session store', () => {
     const original = customerDto({ profile:{
       lastName:'Иванова', firstName:'Анна', patronymic:'Ивановна', email:'anna@example.test',
       passportSeries:'4500', passportNumber:'123456', passportIssuedBy:'ОВД', passportIssueDate:'2024-02-29',
-      inn:'770123456789', postalCode:'101000', city:'Москва', address:'Тверская, 1'
+      inn:'770123456703', postalCode:'101000', city:'Москва', address:'Тверская, 1'
     } })
     vi.stubGlobal('fetch', withOps(url => Promise.resolve(response(200, url === '/api/v1/customers/me' ? original : {
       accessToken:'token', expiresAt:'2026-08-30T00:15:00Z', customer:original

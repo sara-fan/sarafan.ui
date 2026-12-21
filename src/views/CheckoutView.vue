@@ -116,7 +116,8 @@ async function saveAction() {
   busy.value = true; writeProblem.value = null
   try {
     if (!await renewal.ensure([1, 2], isCurrent) || !isCurrent() || !active.value) return
-    const payload = { expectedUpdatedAt:order.value.updatedAt, profile:Object.fromEntries(profileFields.map(key => [key, form[key]?.trim() || null])),
+    const profile = Object.fromEntries(profileFields.map(key => [key, key === 'inn' ? form.inn : form[key]?.trim() || null]))
+    const payload = { expectedUpdatedAt:order.value.updatedAt, profile,
       delivery:form.delivery, ...(form.delivery === 'courier' && !keepCourier.value ? { expectedDeliveryAddress:deliveryAddress(addressBaseline.value), ...(addressChanged.value ? { deliveryAddress:deliveryAddress(address.value) } : {}) } : {}) }
     let saved
     const save = () => session.orderRequest('/api/v1/orders/' + encodeURIComponent(number) + '/checkout', {
