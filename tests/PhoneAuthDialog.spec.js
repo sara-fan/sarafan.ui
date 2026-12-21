@@ -603,7 +603,7 @@ describe('PhoneAuthDialog', () => {
     expect(useSession().customer.value).toEqual(currentCustomer)
   })
 
-  it('displays both legal-kind names from the Core Ops catalogue', async () => {
+  it('uses the agreement title and the Ops personal-data name at registration', async () => {
     const agreementName = 'Условия сервиса из каталога'
     const personalDataName = 'Согласие на данные из каталога'
     const fetch = vi.fn(url => {
@@ -630,20 +630,19 @@ describe('PhoneAuthDialog', () => {
     expect(wrapper.find('.auth-form > p').exists()).toBe(false)
     expect(wrapper.find('.consent-registration small').exists()).toBe(false)
     expect(wrapper.findAll('.consent-document-link').map(item => item.text())).toEqual([
-      agreementName, personalDataName
+      'Документ 2', personalDataName
     ])
-    expect(wrapper.get('.consent-registration__agreement').text().replace(/\s+/gu, ' ').trim()).toBe(`Я принимаю ${agreementName}`)
+    expect(wrapper.get('.consent-registration__agreement').text().replace(/\s+/gu, ' ').trim()).toBe('Я принимаю Документ 2')
     expect(wrapper.get('#authentication-personal-data').attributes('aria-labelledby'))
       .toBe('authentication-personal-label authentication-personal-document')
     expect(wrapper.get('#authentication-personal-document').element.closest('label')).toBeNull()
   })
 
-  it('uses the Core Ops agreement name in the login consent text and link', async () => {
-    const agreementName = 'Условия сервиса из каталога'
+  it('links the current agreement title at login', async () => {
+    const title = 'Публичная оферта Сарафана'
     const fetch = vi.fn(url => {
-      if (url === '/api/v1/legal/ops') return Promise.resolve(response(200, {
-        ...legalOps,
-        kinds:legalOps.kinds.map(item => ({ ...item, name:item.value === 2 ? agreementName : item.name }))
+      if (url === '/api/v1/legal/current/2') return Promise.resolve(response(200, {
+        serverNow:'2026-09-11T12:00:00Z', nextChangeAt:null, document:{ ...legalDocument(url), title }
       }))
       const standard = standardResponse(url)
       if (standard) return Promise.resolve(standard)
@@ -661,7 +660,134 @@ describe('PhoneAuthDialog', () => {
     expect(wrapper.get('h2').text()).toBe('Подтверждение документов')
     expect(wrapper.find('.auth-form > p').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Версия 1')
-    expect(wrapper.get('.consent-document-link').text()).toBe(agreementName)
+    expect(wrapper.get('#authentication-terms-document').text()).toBe(title)
+  })
+
+  it.each(['open', 'reading', 'submit', 'link', 'failed', 'direct', 'malformed'])('refreshes a scheduled agreement change while %s', async mode => {
+    const router = testRouter()
+    await router.push('/')
+    const newId = 'c0ffee00-0000-4000-8000-000000000002'
+    let reads = 0
+    let resolutions = 0
+    const fetch = vi.fn(url => {
+      if (url === '/api/v1/auth/phone/resolve') {
+        resolutions++
+        if ((mode === 'direct' || mode === 'malformed') && resolutions > 1) {
+          return Promise.resolve(response(200, { nextStep:0, requiredDocumentKinds:mode === 'direct' ? [] : [2] }))
+        }
+        return Promise.resolve(response(200, {
+          nextStep:1, requiredDocumentKinds:mode === 'open' ? (resolutions === 1 ? [1] : [2, 1]) : [2]
+        }))
+      }
+      if (url === '/api/v1/legal/current/2' || (mode === 'open' && resolutions === 1 && url === '/api/v1/legal/current/1')) {
+        reads++
+        if (reads > 1 && mode === 'failed') throw new Error('Offline')
+        return Promise.resolve(response(200, reads === 1 ? {
+          serverNow:'2026-09-11T12:00:00Z', nextChangeAt:'2026-09-11T12:00:01Z', document:legalDocument(url)
+        } : {
+          serverNow:'2026-09-11T12:00:01Z', nextChangeAt:null,
+          document:{ ...legalDocument(url), id:newId, title:'Новая оферта', displayVersion:'2' }
+        }))
+      }
+      return Promise.resolve(standardResponse(url))
+    })
+    vi.stubGlobal('fetch', fetch)
+    vi.useFakeTimers({ toFake:['setTimeout', 'clearTimeout', 'performance'] })
+    const wrapper = mountView(undefined, true, router)
+    try {
+      await wrapper.get('input[name="phone"]').setValue('+79991234567')
+      await wrapper.get('.auth-form').trigger('submit')
+      await flushPromises()
+      await wrapper.get('input[type="checkbox"]').setValue(true)
+      if (mode === 'reading') {
+        await wrapper.get('#authentication-terms-document').trigger('click')
+        await flushPromises()
+        await wrapper.setProps({ modelValue:false })
+      }
+      if (mode === 'submit' || mode === 'link') {
+        vi.spyOn(globalThis.performance, 'now').mockReturnValue(1001)
+        if (mode === 'link') {
+          await wrapper.get('#authentication-terms-document').trigger('click')
+          await flushPromises()
+          expect(router.currentRoute.value.fullPath).toBe('/')
+          expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+        } else await wrapper.get('.auth-form').trigger('submit')
+      } else await vi.advanceTimersByTimeAsync(1000)
+      if (mode === 'reading') {
+        expect(reads).toBe(1)
+        await router.push('/')
+        await flushPromises()
+        await wrapper.setProps({ modelValue:true })
+      }
+      await flushPromises()
+      expect(resolutions).toBe(2)
+      expect(reads).toBe(mode === 'direct' || mode === 'malformed' ? 1 : 2)
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/code/request'))).toBe(false)
+      if (mode === 'failed' || mode === 'direct' || mode === 'malformed') {
+        expect(wrapper.find('.form-error').exists()).toBe(mode !== 'direct')
+        expect(wrapper.find('#authentication-terms-document').exists()).toBe(false)
+        expect(wrapper.get('input[name="phone"]').element.value).toBeTruthy()
+      } else {
+        const link = wrapper.get('#authentication-terms-document')
+        expect(link.text()).toBe('Новая оферта')
+        expect(link.attributes('href')).toBe('/legal/' + newId)
+        expect(wrapper.get('#authentication-terms').element.checked).toBe(false)
+      }
+    } finally {
+      wrapper.unmount()
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('blocks expired links during code requests and ignores late refresh errors after closing', async () => {
+    const router = testRouter()
+    await router.push('/')
+    const code = deferred()
+    const refresh = deferred()
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(url => {
+      if (url === '/api/v1/auth/phone/resolve') return Promise.resolve(response(200, {
+        nextStep:1, requiredDocumentKinds:[2]
+      }))
+      if (url === '/api/v1/auth/code/request') return code.promise
+      if (url === '/api/v1/legal/current/2') {
+        if (++reads > 1) return refresh.promise
+        return Promise.resolve(response(200, {
+          serverNow:'2026-09-11T12:00:00Z', nextChangeAt:'2026-09-11T12:00:01Z', document:legalDocument(url)
+        }))
+      }
+      return Promise.resolve(standardResponse(url))
+    }))
+    vi.useFakeTimers({ toFake:['setTimeout', 'clearTimeout', 'performance'] })
+    const wrapper = mountView(undefined, true, router)
+    try {
+      await wrapper.get('input[name="phone"]').setValue('+79991234567')
+      await wrapper.get('.auth-form').trigger('submit')
+      await flushPromises()
+      await wrapper.get('#authentication-terms').setValue(true)
+      await wrapper.get('.auth-form').trigger('submit')
+      await vi.advanceTimersByTimeAsync(1000)
+      await wrapper.get('#authentication-terms-document').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(reads).toBe(1)
+
+      code.resolve(problemResponse(400, 'invalid-input'))
+      await flushPromises()
+      expect(reads).toBe(2)
+      await wrapper.setProps({ modelValue:false })
+      await wrapper.setProps({ modelValue:true })
+      await wrapper.get('input[name="phone"]').setValue('+79991234568')
+      refresh.resolve(problemResponse(400, 'invalid-input', { detail:'Ошибка предыдущей сессии' }))
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Ошибка предыдущей сессии')
+      expect(wrapper.get('input[name="phone"]').element.value.replace(/\D/gu, '')).toBe('79991234568')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('opens the current agreement from a focusable link without accepting it', async () => {
@@ -685,6 +811,7 @@ describe('PhoneAuthDialog', () => {
     const link = wrapper.get('#authentication-terms-document')
     expect(checkbox.attributes('aria-labelledby')).toBe('authentication-terms-label authentication-terms-document')
     expect(checkbox.attributes('aria-describedby')).toBeUndefined()
+    expect(link.text()).toBe('Документ 2')
     expect(link.attributes('href')).toBe(`/legal/${documentIds[2]}`)
     expect(link.element.closest('label')).toBeNull()
     expect(link.element.tabIndex).toBe(0)
@@ -931,7 +1058,7 @@ describe('PhoneAuthDialog', () => {
     expect(wrapper.get('h2').text()).toBe('Регистрация')
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(2)
     expect(wrapper.findAll('.consent-document-link')).toHaveLength(2)
-    expect(wrapper.get('.consent-registration__agreement').text().replace(/\s+/gu, ' ').trim()).toBe('Я принимаю Пользовательское соглашение')
+    expect(wrapper.get('.consent-registration__agreement').text().replace(/\s+/gu, ' ').trim()).toBe('Я принимаю Документ 2')
     expect(wrapper.get('#authentication-personal-document').text()).toBe('Согласие на хранение и обработку персональных данных')
     expect(wrapper.text()).toContain('Я даю Согласие на хранение и обработку персональных данных')
     expect(wrapper.text()).not.toContain('Для номера +79991234567 нужна регистрация')

@@ -98,7 +98,7 @@ const focusAfter = useValidationFocus(focusRoot, {
               :disabled="state.busy"
               @click.prevent="state.reading = row.document"
             >
-              {{ consents.kindName(row.document.kind) }}
+              {{ row.document.kind === LEGAL_DOCUMENT_KIND.USER_AGREEMENT ? row.document.title : consents.kindName(row.document.kind) }}
             </button>
           </div>
           <p
