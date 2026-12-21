@@ -33,7 +33,7 @@ beforeEach(() => {
   h.session.customer = ref({ id:7 })
   release = vi.fn()
   h.store.acquireNoticeSuppression = vi.fn(() => release)
-  h.store.missingKinds = vi.fn().mockResolvedValue([1, 2])
+  h.store.missingKinds = vi.fn(async kinds => kinds)
   h.store.mine = ref({ serverNow:'2026-10-01T00:00:00Z', nextChangeAt:null })
   h.store.current = vi.fn(async kind => ({ document:doc(kind), serverNow:'2026-10-01T00:00:00Z', nextChangeAt:null }))
   h.store.grant = vi.fn().mockResolvedValue()
@@ -457,7 +457,7 @@ it('recovers at a due boundary after a pending grant fails', async () => {
   grant.reject(createInternalProblem('networkUnavailable'))
   await confirmation
   await flushPromises()
-  expect(flow.state.documents[0]).toMatchObject({ accepted:false, document:{ displayVersion:'2' } })
+  expect(flow.state.documents).toMatchObject([{ accepted:false, document:{ kind:1, displayVersion:'2' } }])
   expect(flow.state.busy).toBe(false)
   flow.cancel()
   await pending
@@ -501,6 +501,7 @@ it('chunks boundaries beyond the browser timer limit without refreshing early', 
   h.store.current.mockResolvedValue({ document:doc(1, '2'), serverNow:'2026-11-01T00:00:00Z', nextChangeAt:null })
   await vi.advanceTimersByTimeAsync(1000)
   expect(h.store.missingKinds).toHaveBeenCalledTimes(2)
+  expect(flow.state.documents).toMatchObject([{ document:{ kind:1, displayVersion:'2' } }])
   flow.cancel()
   await pending
 })
@@ -521,7 +522,7 @@ it('does not let an abandoned grant clear the replacement flow boundary timer', 
   await expect(first).resolves.toBe(false)
   h.store.current.mockResolvedValue({ document:doc(2, '2'), serverNow:'2026-10-01T00:00:01Z', nextChangeAt:null })
   await vi.advanceTimersByTimeAsync(1000)
-  expect(flow.state.documents[0].document.displayVersion).toBe('2')
+  expect(flow.state.documents).toMatchObject([{ document:{ kind:2, displayVersion:'2' } }])
   flow.cancel()
   await next
 })
