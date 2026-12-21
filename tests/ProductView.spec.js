@@ -112,10 +112,8 @@ describe('ProductView product review', () => {
     startDraft()
   })
 
-  it('submits an unrecognized unpriced product without a name or FX pair', async () => {
+  it('submits an unrecognized unpriced product without a name', async () => {
     h.session.customer.value = { id:7 }
-    const unavailable = { ...ops, productLimits:{ ...ops.productLimits, valueLimit:{ ...ops.productLimits.valueLimit, available:false, sourceEffectiveDate:null, maximumTotalUsd:null } } }
-    h.session.orderRequest.mockImplementation(async (_path, _options, isCurrent, validate) => { if (isCurrent()) validate(unavailable); return unavailable })
     const { wrapper, router } = await mountView()
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('form').trigger('submit'); await flushPromises()
@@ -387,7 +385,7 @@ describe('ProductView product review', () => {
     expect(wrapper.get('.product-review__actions [role="alert"] button').attributes('disabled')).toBeDefined()
   })
 
-  it('validates quantity and the dynamic total limit before authentication', async () => {
+  it('validates quantity and allows high totals before authentication', async () => {
     const { wrapper } = await mountView(document.body)
     await wrapper.get('input[name="productName"]').setValue('Товар')
     await wrapper.get('input[name="sellerPrice"]').setValue('300,00')
@@ -400,10 +398,8 @@ describe('ProductView product review', () => {
 
     await wrapper.get('input[name="quantity"]').setValue('4')
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.text()).toContain(ops.productLimits.valueLimit.exceededMessage)
-    expect(wrapper.get('[data-auth-dialog]').attributes('data-open')).toBe('false')
     await flushPromises()
-    expect(document.activeElement).toBe(wrapper.get('[name="sellerPrice"]').element)
+    expect(wrapper.get('[data-auth-dialog]').attributes('data-open')).toBe('true')
     wrapper.unmount()
   })
 
@@ -437,49 +433,18 @@ describe('ProductView product review', () => {
     expect(useProductDraft().draft.value).toBeNull()
   })
 
-  it('blocks creation while the common rate pair is unavailable and retries Ops', async () => {
-    const unavailable = {
-      ...ops,
-      productLimits:{
-        ...ops.productLimits,
-        valueLimit:{ ...ops.productLimits.valueLimit, available:false, sourceEffectiveDate:null, maximumTotalUsd:null }
-      }
-    }
-    h.session.orderRequest
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(unavailable)
-        return unavailable
-      })
-      .mockImplementation(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(ops)
-        return ops
-      })
-    const { wrapper } = (useProductDraft().update({ sellerPrice:'10' }), await mountView())
-    expect(wrapper.text()).toContain('Проверка лимита временно недоступна')
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('.product-review__actions .ui-alert button').trigger('click')
+  it('submits a high price even when legacy Ops report missing rates', async () => {
+    h.session.customer.value = { id:7 }
+    const legacy = { ...ops, productLimits:{ ...ops.productLimits, valueLimit:{ available:false } } }
+    h.session.orderRequest.mockImplementation(async (_path, _options, isCurrent, validate) => {
+      if (isCurrent()) validate(legacy)
+      return legacy
+    })
+    const { wrapper } = await mountView()
+    await wrapper.get('input[name="sellerPrice"]').setValue('1200')
+    await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.find('.product-review__actions .ui-alert').exists()).toBe(false)
-  })
-
-  it('keeps a failed rate retry recoverable', async () => {
-    const unavailable = {
-      ...ops,
-      productLimits:{
-        ...ops.productLimits,
-        valueLimit:{ ...ops.productLimits.valueLimit, available:false, sourceEffectiveDate:null, maximumTotalUsd:null }
-      }
-    }
-    h.session.orderRequest
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(unavailable)
-        return unavailable
-      })
-      .mockRejectedValueOnce(createInternalProblem('networkUnavailable'))
-    const { wrapper } = (useProductDraft().update({ sellerPrice:'10' }), await mountView())
-    await wrapper.get('.product-review__actions .ui-alert button').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('.product-view > [role="alert"]').text()).toContain('Проверьте подключение к интернету')
+    expect(h.session.createOrder.mock.calls[0][0].product.sellerPrice.amount).toBe(1200)
   })
 
   it('keeps a preview failure recoverable and retries it', async () => {
@@ -724,13 +689,13 @@ describe('ProductView product review', () => {
     expect(h.session.createOrder.mock.calls[0][1]).toBe(IDEMPOTENCY_KEY)
     expect(router.currentRoute.value.name).toBe('orders')
   })
-  it('revalidates the form when refreshed Ops lower the available total', async () => {
+  it('revalidates the form when refreshed Ops lower the maximum unit price', async () => {
     h.session.customer.value = { id:7 }
     const reduced = {
       ...ops,
       productLimits:{
         ...ops.productLimits,
-        valueLimit:{ ...ops.productLimits.valueLimit, maximumTotalUsd:5 }
+        maximumUnitPrice:5
       }
     }
     h.session.orderRequest
@@ -748,91 +713,8 @@ describe('ProductView product review', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('input[name="sellerPrice"]').element.closest('.ui-field').textContent)
-      .toContain(ops.productLimits.valueLimit.exceededMessage)
+      .toContain('Неправильная цена')
     expect(h.session.createOrder).not.toHaveBeenCalled()
-  })
-
-  it('refreshes Ops and retains the form after Core rejects a stale value limit', async () => {
-    h.session.customer.value = { id:7 }
-    const reduced = {
-      ...ops,
-      productLimits:{
-        ...ops.productLimits,
-        valueLimit:{ ...ops.productLimits.valueLimit, maximumTotalUsd:5 }
-      }
-    }
-    h.session.orderRequest
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(ops)
-        return ops
-      })
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(ops)
-        return ops
-      })
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(reduced)
-        return reduced
-      })
-    h.session.createOrder.mockRejectedValueOnce(new ProblemError({
-      type:CORE_PROBLEM_TYPES.orderValueLimitExceeded,
-      title:'Превышена стоимость заказа',
-      status:400,
-      detail:ops.productLimits.valueLimit.exceededMessage,
-      instance:'urn:sarafan:problem:4bf92f3577b34da6a3ce929d0e0e4736',
-      code:'order_value_limit_exceeded',
-      errors:{ sellerPrice:[ops.productLimits.valueLimit.exceededMessage] }
-    }))
-    const { wrapper } = await mountView()
-    await wrapper.get('input[name="productName"]').setValue('Товар')
-    await wrapper.get('input[name="sellerPrice"]').setValue('10')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(h.session.orderRequest).toHaveBeenCalledTimes(3)
-    expect(wrapper.find('form').exists()).toBe(true)
-    expect(wrapper.get('input[name="sellerPrice"]').element.closest('.ui-field').textContent)
-      .toContain(reduced.productLimits.valueLimit.exceededMessage)
-  })
-
-  it('refreshes Ops and blocks the retained form when Core loses the rate pair', async () => {
-    h.session.customer.value = { id:7 }
-    const unavailable = {
-      ...ops,
-      productLimits:{
-        ...ops.productLimits,
-        valueLimit:{ ...ops.productLimits.valueLimit, available:false, sourceEffectiveDate:null, maximumTotalUsd:null }
-      }
-    }
-    h.session.orderRequest
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(ops)
-        return ops
-      })
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(ops)
-        return ops
-      })
-      .mockImplementationOnce(async (_path, _options, isCurrent, validate) => {
-        if (isCurrent()) validate(unavailable)
-        return unavailable
-      })
-    h.session.createOrder.mockRejectedValueOnce(new ProblemError({
-      type:CORE_PROBLEM_TYPES.orderLimitRatesUnavailable,
-      title:'Курсы временно недоступны',
-      status:503,
-      detail:'Не удалось проверить стоимость. Повторите попытку позже.',
-      instance:'urn:sarafan:problem:4bf92f3577b34da6a3ce929d0e0e4736',
-      code:'order_limit_rates_unavailable'
-    }))
-    const { wrapper } = await mountView()
-    await wrapper.get('input[name="productName"]').setValue('Товар')
-    await wrapper.get('input[name="sellerPrice"]').setValue('10')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(h.session.orderRequest).toHaveBeenCalledTimes(3)
-    expect(wrapper.find('form').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Проверка лимита временно недоступна')
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
   })
 
   it('reuses the idempotency key after an ambiguous failure and accepts a corrected replay', async () => {
