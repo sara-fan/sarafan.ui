@@ -292,8 +292,10 @@ function validateResolution(value) {
   throw createInternalProblem('protocolError')
 }
 
-async function continueResolution(value, resolvedPhone, operation) {
+async function continueResolution(value, resolvedPhone, operation, allowCodeRequest) {
   validateResolution(value)
+  // A scheduled refresh must never send an SMS without a user action.
+  if (!allowCodeRequest && value.nextStep === session.flowValue('code')) return
   resolution.value = value
   if (value.nextStep === session.flowValue('code')) {
     const receipt = await requestCodeForOperation(resolvedPhone, {}, operation)
@@ -326,9 +328,7 @@ async function resolveCurrentPhone(operation, { allowCodeRequest = true } = {}) 
     if (resolveAbortController === controller) resolveAbortController = null
   }
   if (!currentOperation(operation) || !value) return
-  // A scheduled refresh must never send an SMS without a user action.
-  if (!allowCodeRequest && value.nextStep === session.flowValue('code')) return
-  await continueResolution(value, resolvedPhone, operation)
+  await continueResolution(value, resolvedPhone, operation, allowCodeRequest)
 }
 
 function consentPayload() {

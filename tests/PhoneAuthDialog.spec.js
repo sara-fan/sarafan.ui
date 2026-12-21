@@ -663,7 +663,7 @@ describe('PhoneAuthDialog', () => {
     expect(wrapper.get('#authentication-terms-document').text()).toBe(title)
   })
 
-  it.each(['open', 'reading', 'submit', 'link', 'failed', 'direct'])('refreshes a scheduled agreement change while %s', async mode => {
+  it.each(['open', 'reading', 'submit', 'link', 'failed', 'direct', 'malformed'])('refreshes a scheduled agreement change while %s', async mode => {
     const router = testRouter()
     await router.push('/')
     const newId = 'c0ffee00-0000-4000-8000-000000000002'
@@ -672,7 +672,9 @@ describe('PhoneAuthDialog', () => {
     const fetch = vi.fn(url => {
       if (url === '/api/v1/auth/phone/resolve') {
         resolutions++
-        if (mode === 'direct' && resolutions > 1) return Promise.resolve(response(200, { nextStep:0, requiredDocumentKinds:[] }))
+        if ((mode === 'direct' || mode === 'malformed') && resolutions > 1) {
+          return Promise.resolve(response(200, { nextStep:0, requiredDocumentKinds:mode === 'direct' ? [] : [2] }))
+        }
         return Promise.resolve(response(200, {
           nextStep:1, requiredDocumentKinds:mode === 'open' ? (resolutions === 1 ? [1] : [2, 1]) : [2]
         }))
@@ -719,9 +721,10 @@ describe('PhoneAuthDialog', () => {
       }
       await flushPromises()
       expect(resolutions).toBe(2)
-      expect(reads).toBe(mode === 'direct' ? 1 : 2)
+      expect(reads).toBe(mode === 'direct' || mode === 'malformed' ? 1 : 2)
       expect(fetch.mock.calls.some(([url]) => url.endsWith('/code/request'))).toBe(false)
-      if (mode === 'failed' || mode === 'direct') {
+      if (mode === 'failed' || mode === 'direct' || mode === 'malformed') {
+        expect(wrapper.find('.form-error').exists()).toBe(mode !== 'direct')
         expect(wrapper.find('#authentication-terms-document').exists()).toBe(false)
         expect(wrapper.get('input[name="phone"]').element.value).toBeTruthy()
       } else {
@@ -733,6 +736,56 @@ describe('PhoneAuthDialog', () => {
     } finally {
       wrapper.unmount()
       vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('blocks expired links during code requests and ignores late refresh errors after closing', async () => {
+    const router = testRouter()
+    await router.push('/')
+    const code = deferred()
+    const refresh = deferred()
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(url => {
+      if (url === '/api/v1/auth/phone/resolve') return Promise.resolve(response(200, {
+        nextStep:1, requiredDocumentKinds:[2]
+      }))
+      if (url === '/api/v1/auth/code/request') return code.promise
+      if (url === '/api/v1/legal/current/2') {
+        if (++reads > 1) return refresh.promise
+        return Promise.resolve(response(200, {
+          serverNow:'2026-09-11T12:00:00Z', nextChangeAt:'2026-09-11T12:00:01Z', document:legalDocument(url)
+        }))
+      }
+      return Promise.resolve(standardResponse(url))
+    }))
+    vi.useFakeTimers({ toFake:['setTimeout', 'clearTimeout', 'performance'] })
+    const wrapper = mountView(undefined, true, router)
+    try {
+      await wrapper.get('input[name="phone"]').setValue('+79991234567')
+      await wrapper.get('.auth-form').trigger('submit')
+      await flushPromises()
+      await wrapper.get('#authentication-terms').setValue(true)
+      await wrapper.get('.auth-form').trigger('submit')
+      await vi.advanceTimersByTimeAsync(1000)
+      await wrapper.get('#authentication-terms-document').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(reads).toBe(1)
+
+      code.resolve(problemResponse(400, 'invalid-input'))
+      await flushPromises()
+      expect(reads).toBe(2)
+      await wrapper.setProps({ modelValue:false })
+      await wrapper.setProps({ modelValue:true })
+      await wrapper.get('input[name="phone"]').setValue('+79991234568')
+      refresh.resolve(problemResponse(400, 'invalid-input', { detail:'Ошибка предыдущей сессии' }))
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Ошибка предыдущей сессии')
+      expect(wrapper.get('input[name="phone"]').element.value.replace(/\D/gu, '')).toBe('79991234568')
+    } finally {
+      wrapper.unmount()
       vi.useRealTimers()
     }
   })
