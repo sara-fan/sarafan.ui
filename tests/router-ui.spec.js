@@ -91,9 +91,10 @@ describe('router and page shells', () => {
   })
 
   it('renders the consent and legal route wrappers without dialog overlays', async () => {
+    const router = await routerAt('/consents')
     const consent = shallowMount(ConsentsView, {
       props:{ section:'auto' },
-      global:{ stubs:{ ConsentCenter:true } }
+      global:{ plugins:[router], stubs:{ ConsentCenter:true } }
     })
     const initialCenter = consent.getComponent({ name:'ConsentCenter' })
     expect(initialCenter.props()).toMatchObject({ mode:'consents', section:'auto' })
