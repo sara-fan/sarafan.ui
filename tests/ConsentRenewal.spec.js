@@ -14,7 +14,7 @@ vi.mock('../src/stores/session.js', () => ({ useSession:() => h.session }))
 vi.mock('../src/stores/consents.js', () => ({ useConsents:() => h.store }))
 const doc = (kind, version = '1') => ({
   id:`00000000-0000-4000-8000-${String(kind).padStart(11, '0')}${version}`,
-  kind, title:kind === 2 ? 'Пользовательское соглашение' : 'Согласие',
+  kind, title:kind === 2 ? 'Публичная оферта' : 'Согласие на обработку данных',
   displayVersion:version, contentHash:version.repeat(64), html:'<p>Точный текст документа</p>',
   effectiveAt:'2026-09-01T00:00:00Z'
 })
@@ -37,7 +37,7 @@ beforeEach(() => {
   h.store.mine = ref({ serverNow:'2026-10-01T00:00:00Z', nextChangeAt:null })
   h.store.current = vi.fn(async kind => ({ document:doc(kind), serverNow:'2026-10-01T00:00:00Z', nextChangeAt:null }))
   h.store.grant = vi.fn().mockResolvedValue()
-  h.store.kindName = kind => doc(kind).title
+  h.store.kindName = kind => kind === 2 ? 'Пользовательское соглашение' : 'Согласие'
   wrapper = mount(defineComponent({
     components:{ ConsentRenewalDialog },
     setup() { return { flow:useConsentRenewal() } },
@@ -74,6 +74,12 @@ it('shows separate unchecked confirmations and reads the exact artifact without 
   expect(wrapper.findAll('input').every(input => !input.element.checked)).toBe(true)
   await flow.confirm()
   expect(h.store.grant).not.toHaveBeenCalled()
+  const agreement = wrapper.get('#userAgreement-renewal-document')
+  expect(agreement.text()).toBe('Публичная оферта')
+  await agreement.trigger('click')
+  expect(flow.state.reading.id).toBe(doc(2).id)
+  expect(flow.state.documents[1].accepted).toBe(false)
+  await wrapper.findAll('button').find(button => button.text() === 'Вернуться к подтверждению').trigger('click')
   await wrapper.findAll('button').find(button => button.text() === 'Согласие').trigger('click')
   expect(wrapper.text()).toContain('Точный текст документа')
   expect(flow.state.documents[0].accepted).toBe(false)

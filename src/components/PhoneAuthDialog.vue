@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { BRAND_ICON_URL } from '../branding.js'
+import { nextChangeDelay, scheduleBoundary } from '../consentTiming.js'
 import {
   CORE_PROBLEM_TYPES,
   asServiceUnavailableProblem,
@@ -43,6 +44,7 @@ const code = ref('')
 const resolution = ref(null)
 const termsDocument = ref(null)
 const pdDocument = ref(null)
+const documentDeadline = ref(Infinity)
 const onboardingToken = ref('')
 const termsAccepted = ref(false)
 const personalDataAccepted = ref(false)
@@ -85,6 +87,7 @@ const termsDescribedBy = computed(() => termsErrors.value.length ? 'authenticati
 const personalDataDescribedBy = computed(() => personalDataErrors.value.length ? 'authentication-personal-error' : undefined)
 
 function resetAfterPhone() {
+  documentDeadline.value = Infinity
   step.value = 'phone'
   code.value = ''
   resolution.value = null
@@ -128,6 +131,7 @@ function restoreRequirements(value) {
   resolution.value = value.resolution
   termsDocument.value = value.termsDocument
   pdDocument.value = value.pdDocument
+  documentDeadline.value = value.documentDeadline
   termsAccepted.value = value.termsAccepted
   personalDataAccepted.value = value.personalDataAccepted
   problem.value = value.problem
@@ -142,6 +146,13 @@ function documentRoute(document) {
   return target
 }
 
+function checkDocumentLink(event) {
+  if (globalThis.performance.now() < documentDeadline.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (!busy.value) refreshDocuments()
+}
+
 function openLegalDocument(event, document) {
   if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const documentPath = router.resolve(documentRoute(document)).fullPath
@@ -154,6 +165,7 @@ function openLegalDocument(event, document) {
     state:{
       phone:phone.value, resolution:resolution.value,
       termsDocument:termsDocument.value, pdDocument:pdDocument.value,
+      documentDeadline:documentDeadline.value,
       termsAccepted:termsAccepted.value, personalDataAccepted:personalDataAccepted.value,
       problem:problem.value, consentRetryFingerprint, consentRetryKey
     }
@@ -199,6 +211,31 @@ watch([step, busy, () => props.modelValue], async ([currentStep, isBusy, open]) 
 
 const currentOperation = operation => props.modelValue && operation === operationGeneration
 
+watch([documentDeadline, step, busy, () => props.modelValue], ([deadline, phase, pending, open], _, onCleanup) => {
+  if (!open || pending || phase !== 'requirements' || !Number.isFinite(deadline)) return
+  let timer
+  function checkDeadline() {
+    const remaining = deadline - globalThis.performance.now()
+    if (remaining > 0) scheduleBoundary(Math.ceil(remaining), id => { timer = id }, checkDeadline)
+    else refreshDocuments()
+  }
+  checkDeadline()
+  onCleanup(() => globalThis.clearTimeout(timer))
+}, { immediate:true })
+
+async function refreshDocuments() {
+  const operation = invalidateOperation()
+  resetAfterPhone()
+  busy.value = true
+  try {
+    await resolveCurrentPhone(operation, { allowCodeRequest:false })
+  } catch (value) {
+    if (currentOperation(operation)) problem.value = normalizeAuthenticationProblem(value)
+  } finally {
+    if (currentOperation(operation)) busy.value = false
+  }
+}
+
 async function requestCodeForOperation(resolvedPhone, consents, operation) {
   cancelCodeRequest()
   const controller = new globalThis.AbortController()
@@ -229,6 +266,7 @@ async function loadRequiredDocuments(value, operation) {
         || required.some(kind => kind !== agreement && kind !== personalData))) {
     throw createInternalProblem('protocolError')
   }
+  const started = globalThis.performance.now()
   const requests = required.map(kind => consentStore.current(kind))
   const results = await Promise.all(requests)
   if (!currentOperation(operation)) return false
@@ -240,6 +278,7 @@ async function loadRequiredDocuments(value, operation) {
   if ((needsAgreement && !termsDocument.value) || (needsPersonalData && !pdDocument.value)) {
     throw createInternalProblem('invalidInput', { detail: 'Нет действующих документов для продолжения.' })
   }
+  documentDeadline.value = started + Math.min(...results.map(result => nextChangeDelay(result) ?? Infinity))
   return true
 }
 
@@ -266,7 +305,7 @@ async function continueResolution(value, resolvedPhone, operation) {
   if (await loadRequiredDocuments(value, operation) && currentOperation(operation)) step.value = 'requirements'
 }
 
-async function resolveCurrentPhone(operation) {
+async function resolveCurrentPhone(operation, { allowCodeRequest = true } = {}) {
   const resolvedPhone = phone.value
   problem.value = null
   resolution.value = null
@@ -286,7 +325,10 @@ async function resolveCurrentPhone(operation) {
   } finally {
     if (resolveAbortController === controller) resolveAbortController = null
   }
-  if (currentOperation(operation) && value) await continueResolution(value, resolvedPhone, operation)
+  if (!currentOperation(operation) || !value) return
+  // A scheduled refresh must never send an SMS without a user action.
+  if (!allowCodeRequest && value.nextStep === session.flowValue('code')) return
+  await continueResolution(value, resolvedPhone, operation)
 }
 
 function consentPayload() {
@@ -361,6 +403,7 @@ async function submitPhoneAction() {
 }
 
 async function submitRequirementsAction() {
+  if (globalThis.performance.now() >= documentDeadline.value) return refreshDocuments()
   if (!requirementsReady.value) return
 
   const operation = invalidateOperation()
@@ -523,9 +566,10 @@ const focusAfter = useValidationFocus(focusRoot, {
               id="authentication-terms-document"
               class="consent-document-link"
               :to="documentRoute(termsDocument)"
+              @click.capture="checkDocumentLink"
               @click="openLegalDocument($event, termsDocument)"
             >
-              {{ consentStore.kindName(agreementKind) }}
+              {{ termsDocument.title }}
             </RouterLink>
           </div>
           <p
@@ -559,6 +603,7 @@ const focusAfter = useValidationFocus(focusRoot, {
               id="authentication-personal-document"
               class="consent-document-link"
               :to="documentRoute(pdDocument)"
+              @click.capture="checkDocumentLink"
               @click="openLegalDocument($event, pdDocument)"
             >
               {{ consentStore.kindName(personalDataKind) }}
