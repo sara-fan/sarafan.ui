@@ -1297,26 +1297,6 @@ describe('session store', () => {
     expect(useSession().notice.value).toBe('')
   })
 
-  it('keeps the customer session when order creation cannot obtain a common rate pair', async () => {
-    const customer = customerDto({ id:7, phone:'+79990000007', state:0, profile:{ phone:'+79990000007' } })
-    vi.stubGlobal('fetch', withOps(url => {
-      if (url === '/api/v1/auth/code/verify') return Promise.resolve(response(200, {
-        accessToken:'order-token', expiresAt:'2026-09-15T00:15:00Z', customer
-      }))
-      if (url === '/api/v1/orders') return Promise.resolve(problemResponse(503, 'order-limit-rates-unavailable'))
-      throw new Error(`Unexpected request: ${url}`)
-    }))
-
-    const session = useSession()
-    await session.verifyCode({ phone:customer.phone, code:'1111' })
-    await expect(session.createOrder(
-      { sourceUrl:'https://shop.example.com/item', quantity:1, comment:null },
-      '11111111-1111-4111-8111-111111111111'
-    )).rejects.toMatchObject({ type:CORE_PROBLEM_TYPES.orderLimitRatesUnavailable })
-    expect(session.customer.value).toEqual(customer)
-    expect(session.notice.value).toBe('')
-  })
-
   it('discards stale preview completions and failures', async () => {
     let resolvePreview
     let rejectPreview

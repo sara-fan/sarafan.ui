@@ -19,7 +19,6 @@ export const CORE_PROBLEM_TYPES = Object.freeze({
   rateLimited: `${PROBLEM_TYPE_ROOT}rate-limited`,
   anonymousApiTimeout: `${PROBLEM_TYPE_ROOT}anonymous-api-timeout`,
   onboardingConsentExpired: `${PROBLEM_TYPE_ROOT}onboarding-consent-expired`,
-  orderLimitRatesUnavailable: `${PROBLEM_TYPE_ROOT}order-limit-rates-unavailable`,
   orderCheckoutUnavailable: `${PROBLEM_TYPE_ROOT}order-checkout-unavailable`,
   orderNotEditable: `${PROBLEM_TYPE_ROOT}order-not-editable`,
   orderNotCancellable: `${PROBLEM_TYPE_ROOT}order-not-cancellable`,

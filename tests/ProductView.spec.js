@@ -385,7 +385,7 @@ describe('ProductView product review', () => {
     expect(wrapper.get('.product-review__actions [role="alert"] button').attributes('disabled')).toBeDefined()
   })
 
-  it('validates quantity and allows high totals before authentication', async () => {
+  it('validates quantity before authentication', async () => {
     const { wrapper } = await mountView(document.body)
     await wrapper.get('input[name="productName"]').setValue('Товар')
     await wrapper.get('input[name="sellerPrice"]').setValue('300,00')
@@ -433,13 +433,8 @@ describe('ProductView product review', () => {
     expect(useProductDraft().draft.value).toBeNull()
   })
 
-  it('submits a high price even when legacy Ops report missing rates', async () => {
+  it('submits the entered USD price', async () => {
     h.session.customer.value = { id:7 }
-    const legacy = { ...ops, productLimits:{ ...ops.productLimits, valueLimit:{ available:false } } }
-    h.session.orderRequest.mockImplementation(async (_path, _options, isCurrent, validate) => {
-      if (isCurrent()) validate(legacy)
-      return legacy
-    })
     const { wrapper } = await mountView()
     await wrapper.get('input[name="sellerPrice"]').setValue('1200')
     await wrapper.get('form').trigger('submit')

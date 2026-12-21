@@ -415,7 +415,6 @@ async function identityScopedRequest(path, options, policy, validateResponse, is
     const invalidationGeneration = identityInvalidations.get(error)
     if (!isCurrent() && invalidationGeneration !== identityGeneration) return null
     if (invalidationGeneration === identityGeneration) throw error
-    if (error?.type === CORE_PROBLEM_TYPES.orderLimitRatesUnavailable) throw error
     if (error?.type === CORE_PROBLEM_TYPES.rateLimited
       || error?.type === CORE_PROBLEM_TYPES.anonymousApiTimeout) throw error
     if (isServiceUnavailableProblem(error)) {

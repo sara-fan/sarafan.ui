@@ -105,7 +105,7 @@ describe('order product rules', () => {
       .toEqual([`Не больше ${maximumQuantity} одинаковых товаров в одном заказе`])
   })
 
-  it('validates individual fields without limiting the merchandise total', () => {
+  it('validates quantity, text and unit price independently', () => {
     const empty = productFormErrors({
       storeName:'x'.repeat(201), productName:'', sellerPrice:'', quantity:'',
       color:'x'.repeat(201), size:'x'.repeat(201), comment:'x'.repeat(2001)
