@@ -126,7 +126,7 @@ export function productFormErrors(form, limits) {
     } else if (quantity === 0 || quantity < limits.minimumQuantity) {
       errors.quantity = ['Такое количество нельзя заказать.']
     } else if (quantity > limits.maximumQuantity) {
-      errors.quantity = ['Не больше 4 одинаковых товаров в одном заказе']
+      errors.quantity = [`Не больше ${limits.maximumQuantity} одинаковых товаров в одном заказе`]
     }
   }
 
