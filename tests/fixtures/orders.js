@@ -47,15 +47,7 @@ export const productLimits = {
   commentMaximumLength:2000,
   sellerPriceCurrency:840,
   maximumUnitPrice:99999999.99,
-  priceDecimalPlaces:2,
-  valueLimit:{
-    maximumAmount:900,
-    currency:978,
-    available:true,
-    sourceEffectiveDate:'2026-09-15',
-    maximumTotalUsd:1125,
-    exceededMessage:'Общая стоимость товаров в заказе не более 900€'
-  }
+  priceDecimalPlaces:2
 }
 
 export const checkoutDeliveries = [

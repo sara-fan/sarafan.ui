@@ -40,11 +40,6 @@ describe('order product rules', () => {
     const validated = validateProductLimits(productLimits, currencies)
     expect(validated).toEqual(productLimits)
     expect(validated).not.toBe(productLimits)
-    expect(validated.valueLimit).not.toBe(productLimits.valueLimit)
-    expect(validateProductLimits({
-      ...productLimits,
-      valueLimit:{ ...productLimits.valueLimit, available:false, sourceEffectiveDate:null, maximumTotalUsd:null }
-    }, currencies).valueLimit.available).toBe(false)
   })
 
   it.each([
@@ -55,16 +50,7 @@ describe('order product rules', () => {
     { ...productLimits, priceDecimalPlaces:3 },
     { ...productLimits, sellerPriceCurrency:978 },
     { ...productLimits, maximumUnitPrice:0 },
-    { ...productLimits, maximumUnitPrice:1.234 },
-    { ...productLimits, valueLimit:null },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, maximumAmount:0 } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, maximumAmount:900.001 } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, currency:840 } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, exceededMessage:' ' } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, sourceEffectiveDate:'2026-02-30' } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, maximumTotalUsd:-1 } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, maximumTotalUsd:1.234 } },
-    { ...productLimits, valueLimit:{ ...productLimits.valueLimit, available:false } }
+    { ...productLimits, maximumUnitPrice:1.234 }
   ])('rejects malformed product limits %#', value => {
     protocolFailure(() => validateProductLimits(value, currencies))
   })
@@ -119,7 +105,7 @@ describe('order product rules', () => {
       .toEqual([`Не больше ${maximumQuantity} одинаковых товаров в одном заказе`])
   })
 
-  it('produces all local field errors and uses the server-provided value message', () => {
+  it('validates quantity, text and unit price independently', () => {
     const empty = productFormErrors({
       storeName:'x'.repeat(201), productName:'', sellerPrice:'', quantity:'',
       color:'x'.repeat(201), size:'x'.repeat(201), comment:'x'.repeat(2001)
@@ -145,7 +131,7 @@ describe('order product rules', () => {
     }, productLimits).productName).toEqual(['Не более 500 символов.'])
     expect(productFormErrors({
       storeName:'', productName:'Товар', sellerPrice:'300', quantity:'4', color:'', size:'', comment:''
-    }, productLimits).sellerPrice).toEqual([productLimits.valueLimit.exceededMessage])
+    }, productLimits).sellerPrice).toBeUndefined()
     expect(productFormErrors({
       storeName:'', productName:'Товар', sellerPrice:'-1', quantity:'1', color:'', size:'', comment:''
     }, productLimits).sellerPrice[0]).toBe('Неправильная цена')

@@ -4,7 +4,6 @@
 
 import { createInternalProblem } from './errors/problem.js'
 import { formatMoneyInput } from './moneyFormatting.js'
-import { isIsoDate } from './api/validation.js'
 
 export const PRODUCT_FIELDS = Object.freeze([
   'storeName', 'productName', 'sellerPrice', 'quantity', 'color', 'size', 'comment'
@@ -15,30 +14,14 @@ const nullableNormalizedText = (value, maximum) => value === null
   || typeof value === 'string' && Boolean(value) && value.trim() === value && value.length <= maximum
 const protocolError = () => { throw createInternalProblem('protocolError') }
 
-function limitIsValid(value, currencies) {
-  return value && positive(value.maximumAmount) && priceCents(value.maximumAmount) !== null
-    && typeof value.exceededMessage === 'string' && Boolean(value.exceededMessage.trim())
-    && currencies.some(item => item.value === value.currency && item.routeAlias === 'eur')
-    && typeof value.available === 'boolean'
-    && (value.available
-      ? isIsoDate(value.sourceEffectiveDate)
-        && typeof value.maximumTotalUsd === 'number' && Number.isFinite(value.maximumTotalUsd)
-        && value.maximumTotalUsd >= 0 && priceCents(value.maximumTotalUsd) !== null
-      : value.sourceEffectiveDate === null && value.maximumTotalUsd === null)
-}
-
 export function validateProductLimits(value, currencies) {
   if (!value || !['minimumQuantity', 'maximumQuantity', 'defaultQuantity', 'storeNameMaximumLength',
     'productNameMaximumLength', 'colorMaximumLength', 'sizeMaximumLength', 'commentMaximumLength']
     .every(key => Number.isSafeInteger(value[key]) && value[key] > 0)
     || value.minimumQuantity > value.defaultQuantity || value.defaultQuantity > value.maximumQuantity
     || !positive(value.maximumUnitPrice) || priceCents(value.maximumUnitPrice) === null || value.priceDecimalPlaces !== 2
-    || !currencies.some(item => item.value === value.sellerPriceCurrency && item.routeAlias === 'usd')
-    || !limitIsValid(value.valueLimit, currencies)) protocolError()
-  return {
-    ...value,
-    valueLimit:{ ...value.valueLimit }
-  }
+    || !currencies.some(item => item.value === value.sellerPriceCurrency && item.routeAlias === 'usd')) protocolError()
+  return { ...value }
 }
 
 function validateProduct(value, currencies, limits, allowPreviewCurrency) {
@@ -116,11 +99,10 @@ export function productFormErrors(form, limits) {
   }
 
   const rawQuantity = form.quantity.trim()
-  let quantity = null
   if (!rawQuantity) errors.quantity = ['Укажите количество товара.']
   else if (!/^-?\d+$/u.test(rawQuantity)) errors.quantity = ['Количество должно быть целым числом.']
   else {
-    quantity = Number(rawQuantity)
+    const quantity = Number(rawQuantity)
     if (!Number.isSafeInteger(quantity)) {
       errors.quantity = ['Количество должно быть целым числом.']
     } else if (quantity === 0 || quantity < limits.minimumQuantity) {
@@ -138,9 +120,6 @@ export function productFormErrors(form, limits) {
   }
   else if (cents === null || cents <= 0n || cents > priceCents(limits.maximumUnitPrice)) {
     errors.sellerPrice = ['Неправильная цена']
-  } else if (!errors.quantity && limits.valueLimit.available
-    && cents * BigInt(quantity) > priceCents(limits.valueLimit.maximumTotalUsd)) {
-    errors.sellerPrice = [limits.valueLimit.exceededMessage]
   }
   return errors
 }

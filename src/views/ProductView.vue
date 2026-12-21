@@ -71,7 +71,6 @@ let releaseConsentNoticeSuppression = null
 const draft = computed(() => drafts.draft.value)
 const sourceUrl = computed(() => draft.value.sourceUrl)
 const busy = computed(() => previewLoading.value || submitting.value)
-const ratesUnavailable = computed(() => previewReady.value && ops.value && !ops.value.productLimits.valueLimit.available && Boolean(draft.value.sellerPrice.trim()))
 const localErrors = computed(() => productFormErrors(draft.value, ops.value.productLimits))
 const pageProblem = computed(() => hasOnlyPresentedFieldErrors(problem.value, PRODUCT_FIELDS) ? null : problem.value)
 const error = computed(() => presentProblem(pageProblem.value))
@@ -270,24 +269,9 @@ async function loadPreview() {
   }
 }
 
-async function refreshLimits() {
-  const ownOperation = previewOperation
-  const isCurrent = () => currentPreview(ownOperation)
-  previewLoading.value = true
-  problem.value = null
-  try {
-    const loadedOps = await loadOperations(isCurrent)
-    if (loadedOps) ops.value = loadedOps
-  } catch (value) {
-    if (isCurrent()) problem.value = normalizeProblem(value)
-  } finally {
-    if (isCurrent()) previewLoading.value = false
-  }
-}
-
 function currentPayload() {
   attempted.value = true
-  if (!draft.value || !ops.value || Object.keys(localErrors.value).length || ratesUnavailable.value) return null
+  if (!draft.value || !ops.value || Object.keys(localErrors.value).length) return null
   return productPayload(draft.value, ops.value.productLimits)
 }
 
@@ -353,18 +337,6 @@ async function submitAuthenticated(retried = false) {
         }
       } catch (failure) {
         if (isCurrent()) problem.value = normalizeProblem(failure)
-      }
-    } else if (normalized.type === CORE_PROBLEM_TYPES.orderValueLimitExceeded
-      || normalized.type === CORE_PROBLEM_TYPES.orderLimitRatesUnavailable) {
-      problem.value = normalized
-      try {
-        const refreshedOps = await loadOperations(isCurrent)
-        if (refreshedOps) {
-          ops.value = refreshedOps
-          problem.value = null
-        }
-      } catch (refreshFailure) {
-        if (isCurrent()) problem.value = normalizeProblem(refreshFailure)
       }
     } else {
       problem.value = normalized
@@ -563,24 +535,11 @@ const focusAfter = useValidationFocus(focusRoot, { context:() => session.custome
               Повторить
             </UiButton>
           </UiAlert>
-          <UiAlert
-            v-if="ratesUnavailable"
-            tone="info"
-            title="Проверка лимита временно недоступна"
-          >
-            <p>Не удалось получить общую пару курсов USD/RUB и EUR/RUB.</p>
-            <UiButton
-              :loading="previewLoading"
-              @click="refreshLimits"
-            >
-              Повторить
-            </UiButton>
-          </UiAlert>
           <UiButton
             type="submit"
             variant="primary"
             :loading="submitting"
-            :disabled="previewLoading || ratesUnavailable"
+            :disabled="previewLoading"
           >
             Отправить на проверку
           </UiButton>
